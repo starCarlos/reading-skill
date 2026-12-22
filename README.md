@@ -31,3 +31,5 @@ EPUB 按书脊顺序定位，PDF 按文件页序定位，均从 1 开始。扫�
 - [入口与阅读方式](reading/SKILL.md)
 - [专业课、练习与复习](reading/references/study.md)
 - [读书卡与续读记录](reading/references/continuity.md)
+- [因人调整讲法](reading/references/adaptation.md)
+- [跨章节与多资料学习](reading/references/synthesis.md)

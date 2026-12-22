@@ -80,43 +80,108 @@ def units(path, unit):
         raise ValueError('支持 EPUB、PDF、UTF-8 TXT 和 Markdown')
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('book', type=Path)
-    parser.add_argument('term', nargs='?', default='')
-    parser.add_argument('--unit', type=int)
-    parser.add_argument('--limit', type=int, default=8)
-    args = parser.parse_args()
-    if args.limit < 1 or (args.unit is not None and args.unit < 1):
-        parser.error('单元序号和条数必须为正数')
-    needle = re.sub(r'\s+', '', args.term)
-    pattern = re.compile(r'\s*'.join(map(re.escape, needle)), re.I) if needle else None
+def read_window(path, unit, start, chars):
+    """Print a single bounded slice of the same normalized text used by lookup."""
+    for label, raw in units(path, unit):
+        text = ' '.join(raw.split())
+        if not text:
+            print(label, '［无可提取文本，请核查原页］', file=sys.stderr)
+            return 1
+        if start >= len(text):
+            raise ValueError(f'起点超出单元范围，当前单元共 {len(text)} 字符，请核对版本与定位词')
+        end = min(start + chars, len(text))
+        print(f'{label} · 字符 [{start},{end}) / {len(text)}')
+        print(text[start:end])
+        if end < len(text):
+            print(f'接读 --unit {unit} --read --start {end}')
+        else:
+            print('本单元提取文本到此为止，请按阅读范围核对后续单元。')
+        return 0
+    raise ValueError('没有此单元或未找到正文目录')
+
+
+def lookup(path, pattern, unit, limit, notices=sys.stderr):
     count = hits = empty = 0
-    for label, raw in units(args.book, args.unit):
+    for label, raw in units(path, unit):
         count += 1
         text = ' '.join(raw.split())
         if not text:
             empty += 1
         if not pattern:
-            print(label, text[:240 if args.unit else 70] or '［无可提取文本］')
+            print(label, text[:240 if unit else 70] or '［无可提取文本］')
             hits += 1
         else:
             for match in pattern.finditer(text):
-                print(label, text[max(0, match.start()-100):match.end()+100])
+                print(label, f'· 命中 [{match.start()},{match.end()})',
+                      text[max(0, match.start()-100):match.end()+100])
                 hits += 1
-                if hits >= args.limit:
+                if hits >= limit:
                     break
-        if hits >= args.limit:
-            print('达到条数上限，未展示其余结果。', file=sys.stderr)
+        if hits >= limit:
+            print('达到条数上限，未展示其余结果。', file=notices)
             break
     if not count:
         raise ValueError('没有此单元或未找到正文目录')
     if empty:
-        print(f'{empty} 个单元无可提取文本，可能有空白页或扫描页，需查看原页。', file=sys.stderr)
+        print(f'{empty} 个单元无可提取文本，可能有空白页或扫描页，需查看原页。', file=notices)
     if not hits:
-        print('在已提取文本中未命中，请核对版本、同义词或扫描页。', file=sys.stderr)
+        print('在已提取文本中未命中，请核对版本、同义词或扫描页。', file=notices)
         return 1
     return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('book', type=Path)
+    parser.add_argument('term', nargs='?', default='')
+    parser.add_argument('--also', type=Path, action='append', default=[],
+                        help='附加资料，可多次指定。--limit 对每份资料单独生效')
+    parser.add_argument('--unit', type=int)
+    parser.add_argument('--limit', type=int, help='每份资料最多展示条数，默认 8')
+    parser.add_argument('--read', action='store_true', help='连续查看一个指定单元的文本，不跨单元')
+    parser.add_argument('--start', type=int, help='合并空白后从零计数的字符起点，默认 0')
+    parser.add_argument('--chars', type=int, help='每次读取字符数，默认 1600，最多 5000')
+    args = parser.parse_args()
+    if args.read:
+        if not args.unit or args.unit < 1 or args.term or args.also or args.limit is not None:
+            parser.error('--read 要指定一个正数 --unit，不与关键词、--also 或 --limit 同用')
+        start = args.start if args.start is not None else 0
+        chars = args.chars if args.chars is not None else 1600
+        if start < 0 or not 1 <= chars <= 5000:
+            parser.error('起点须非负，读取字符数须在 1 至 5000 之间')
+        return read_window(args.book, args.unit, start, chars)
+    if args.start is not None or args.chars is not None:
+        parser.error('--start 和 --chars 仅用于 --read')
+    if args.limit is None:
+        args.limit = 8
+    if args.limit < 1 or (args.unit is not None and args.unit < 1):
+        parser.error('单元序号和条数必须为正数')
+    if args.also and args.unit is not None:
+        parser.error('不同资料的单元编号不可直接对齐，请分开使用 --unit')
+    needle = re.sub(r'\s+', '', args.term)
+    pattern = re.compile(r'\s*'.join(map(re.escape, needle)), re.I) if needle else None
+    if not args.also:
+        return lookup(args.book, pattern, args.unit, args.limit)
+
+    # Keep each source's hits, no-match notices and errors together even when piped.
+    seen = set()
+    unreadable = False
+    matched = False
+    for path in [args.book, *args.also]:
+        try:
+            key = path.resolve()
+            if key in seen:
+                continue
+            seen.add(key)
+            print(f'【资料 {len(seen)}】{path}')
+            if lookup(path, pattern, None, args.limit, notices=sys.stdout) == 0:
+                matched = True
+        except Exception as exc:
+            unreadable = True
+            print(f'{path} 读取未完成（{type(exc).__name__}）：{exc}')
+    if unreadable:
+        return 2
+    return 0 if matched else 1
 
 
 if __name__ == '__main__':
