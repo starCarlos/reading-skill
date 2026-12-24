@@ -11,24 +11,59 @@ from zipfile import ZipFile
 
 
 class Text(HTMLParser):
+    HIDDEN = {'head', 'title', 'script', 'style'}
+    BLOCKS = {
+        'address', 'article', 'aside', 'blockquote', 'br', 'caption', 'dd', 'details',
+        'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main',
+        'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'td', 'th', 'tr', 'ul',
+    }
+
     def __init__(self):
         super().__init__()
         self.parts = []
-        self.hidden = 0
+        self.hidden = None
 
     def handle_starttag(self, tag, attrs):
-        if tag in ('head', 'script', 'style'):
-            self.hidden += 1
-        elif tag in ('p', 'div', 'li', 'br', 'h1', 'h2', 'h3', 'section'):
+        if self.hidden:
+            return
+        tag = tag.rsplit('}', 1)[-1].lower()
+        if tag in self.HIDDEN:
+            self.hidden = tag
+        elif tag in self.BLOCKS:
             self.parts.append(' ')
 
     def handle_endtag(self, tag):
-        if tag in ('head', 'script', 'style'):
-            self.hidden = max(0, self.hidden - 1)
+        tag = tag.rsplit('}', 1)[-1].lower()
+        if tag == self.hidden:
+            self.hidden = None
+        elif tag in self.BLOCKS:
+            self.handle_data(' ')
 
     def handle_data(self, data):
         if not self.hidden:
             self.parts.append(data)
+
+    def unknown_decl(self, data):
+        if data.startswith('CDATA['):
+            self.handle_data(data[6:])
+
+    # XMLParser delivers CDATA as literal text. Share the same filters with HTMLParser.
+    start = handle_starttag
+    end = handle_endtag
+    data = handle_data
+
+
+def page_text(source):
+    text = Text()
+    try:
+        ET.fromstring(source, parser=ET.XMLParser(target=text))
+    except ET.ParseError:
+        # Older HTML and undeclared named entities need the permissive parser.
+        text = Text()
+        text.feed(source)
+        text.close()
+    return ''.join(text.parts)
 
 
 def epub(path, unit):
@@ -51,10 +86,8 @@ def epub(path, unit):
             href = files[ref.attrib['idref']]
             member = posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(urlsplit(href).path)))
             data = read(member)
-            html = Text()
-            html.feed(data.decode('utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'))
-            html.close()
-            yield f'EPUB {i} · {member}', ''.join(html.parts)
+            encoding = 'utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
+            yield f'EPUB {i} · {member}', page_text(data.decode(encoding))
 
 
 def units(path, unit):
@@ -118,7 +151,7 @@ def lookup(path, pattern, unit, limit, notices=sys.stderr):
                 if hits >= limit:
                     break
         if hits >= limit:
-            print('达到条数上限，未展示其余结果。', file=notices)
+            print('已达上限，其余未核查。', file=notices)
             break
     if not count:
         raise ValueError('没有此单元或未找到正文目录')
@@ -128,6 +161,18 @@ def lookup(path, pattern, unit, limit, notices=sys.stderr):
         print('在已提取文本中未命中，请核对版本、同义词或扫描页。', file=notices)
         return 1
     return 0
+
+
+def search_pattern(term):
+    # Keep explicit English word breaks, allowing line wraps and spaced CJK elsewhere.
+    words = term.split()
+    parts = []
+    for i, word in enumerate(words):
+        if i:
+            pair = words[i-1][-1] + word[0]
+            parts.append(r'\s+' if pair.isascii() and pair.isalnum() else r'\s*')
+        parts.append(r'\s*'.join(map(re.escape, word)))
+    return re.compile(''.join(parts), re.I) if parts else None
 
 
 def main():
@@ -158,8 +203,7 @@ def main():
         parser.error('单元序号和条数必须为正数')
     if args.also and args.unit is not None:
         parser.error('不同资料的单元编号不可直接对齐，请分开使用 --unit')
-    needle = re.sub(r'\s+', '', args.term)
-    pattern = re.compile(r'\s*'.join(map(re.escape, needle)), re.I) if needle else None
+    pattern = search_pattern(args.term)
     if not args.also:
         return lookup(args.book, pattern, args.unit, args.limit)
 
