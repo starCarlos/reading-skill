@@ -63,6 +63,6 @@ python3 -B -m unittest discover -s tests -v
 
 ## 安装包与许可
 
-[下载 v1.0.0](https://github.com/starCarlos/reading-skill/releases/tag/skill-v1.0.0) 并对照 SHA256SUMS 校验。把 ZIP 解压到新建的 `reading` 文件夹，确认 `reading/SKILL.md` 位于技能目录下。如果已经安装同名技能，请先比较版本。
+[下载 v1.0.0](https://github.com/Suvun/reading-skill/releases/tag/skill-v1.0.0) 并对照 SHA256SUMS 校验。把 ZIP 解压到新建的 `reading` 文件夹，确认 `reading/SKILL.md` 位于技能目录下。如果已经安装同名技能，请先比较版本。
 
 GitHub 源码和这里提供的 ZIP 使用 [MIT](LICENSE)。ClawHub 单独分发的 `reading-companion-cn` 完整技能包另按 MIT-0 授权。许可仅适用于分发的技能内容，不涉及使用者的材料。
